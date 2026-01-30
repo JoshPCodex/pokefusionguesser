@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
+import { chromium } from 'playwright';
 import fs from 'fs';
 import path from 'path';
 
@@ -16,8 +17,6 @@ const PORT = process.env.PORT || 3000;
 
 const evolutionDataPath = path.join(process.cwd(), 'data', 'evolutionFamilies.json');
 const evolutionFamilies = JSON.parse(fs.readFileSync(evolutionDataPath, 'utf-8'));
-const pokedexDataPath = path.join(process.cwd(), 'src', 'pokedex.json');
-const pokedex = JSON.parse(fs.readFileSync(pokedexDataPath, 'utf-8'));
 
 const rooms = new Map();
 const recentFusionCache = [];
@@ -147,52 +146,48 @@ const cacheFusion = (fusion) => {
   }
 };
 
-const getRandomId = () => Math.floor(Math.random() * 501) + 1;
+const fetchRandomFusion = async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.goto('https://infinite-fusion.net', { waitUntil: 'networkidle' });
+  await page.click('text=Random');
+  await page.waitForTimeout(1500);
 
-const buildFusionUrls = (x, y) => ({
-  urlXY: `https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/${x}.${y}.png`,
-  urlYX: `https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/${y}.${x}.png`
-});
+  const fusion = await page.evaluate(() => {
+    const image = document.querySelector('img')?.src || '';
+    const titleText = document.querySelector('h1, h2')?.textContent || '';
+    const altText = document.querySelector('img')?.alt || '';
+    return {
+      imageUrl: image,
+      label: titleText.trim() || altText.trim(),
+      head: '',
+      body: ''
+    };
+  });
 
-const checkImageExists = async (url) => {
-  try {
-    const response = await fetch(url, { method: 'HEAD' });
-    return response.ok;
-  } catch (error) {
-    return false;
+  await browser.close();
+
+  if (!fusion.imageUrl) {
+    throw new Error('Failed to fetch fusion image');
   }
+
+  if (recentFusionCache.includes(fusion.imageUrl)) {
+    return fetchRandomFusion();
+  }
+
+  cacheFusion(fusion);
+  return fusion;
 };
 
-const fetchRandomFusionPair = async (maxAttempts = 10) => {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const x = getRandomId();
-    let y = getRandomId();
-    while (y === x) {
-      y = getRandomId();
-    }
-    const { urlXY, urlYX } = buildFusionUrls(x, y);
-    const [existsXY, existsYX] = await Promise.all([
-      checkImageExists(urlXY),
-      checkImageExists(urlYX)
-    ]);
-    if (!existsXY || !existsYX) {
-      continue;
-    }
-    if (recentFusionCache.includes(urlXY) || recentFusionCache.includes(urlYX)) {
-      continue;
-    }
-    cacheFusion({ imageUrl: urlXY });
-    cacheFusion({ imageUrl: urlYX });
-    return {
-      x,
-      y,
-      nameX: pokedex[String(x)] || `#${x}`,
-      nameY: pokedex[String(y)] || `#${y}`,
-      urlXY,
-      urlYX
-    };
+const fetchTwoFusions = async () => {
+  const fusionA = await fetchRandomFusion();
+  let fusionB = await fetchRandomFusion();
+  let attempts = 0;
+  while (fusionA.imageUrl === fusionB.imageUrl && attempts < 5) {
+    fusionB = await fetchRandomFusion();
+    attempts += 1;
   }
-  throw new Error('Unable to find available fusion sprites.');
+  return [fusionA, fusionB];
 };
 
 io.on('connection', (socket) => {
@@ -277,7 +272,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    if (room.players.length >= 4) {
+    const connectedCount = room.players.filter((p) => p.connected).length;
+    if (connectedCount >= 4) {
       socket.emit('errorMessage', 'Room already has 4 players.');
       return;
     }
@@ -323,7 +319,27 @@ io.on('connection', (socket) => {
     broadcastRoom(room);
   });
 
-  socket.on('submitFusionPair', ({ code, fusions }) => {
+  socket.on('fetchFusions', async ({ code }) => {
+    const room = rooms.get(code);
+    if (!room) {
+      return;
+    }
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'mastermind') {
+      socket.emit('errorMessage', 'Only the Mastermind can fetch fusions.');
+      return;
+    }
+    try {
+      const fusions = await fetchTwoFusions();
+      room.mastermindData.fusions = fusions;
+      socket.emit('fusionsReady', fusions);
+      broadcastRoom(room);
+    } catch (error) {
+      socket.emit('fusionFetchFailed', 'Playwright failed to fetch random fusions. Use manual fallback.');
+    }
+  });
+
+  socket.on('submitManualFusions', ({ code, fusions }) => {
     const room = rooms.get(code);
     if (!room) {
       return;
@@ -334,6 +350,7 @@ io.on('connection', (socket) => {
       return;
     }
     room.mastermindData.fusions = fusions;
+    socket.emit('fusionsReady', fusions);
     broadcastRoom(room);
   });
 
@@ -506,7 +523,8 @@ io.on('connection', (socket) => {
     room.kickVotes.set(targetId, voters);
 
     // Majority vote with a minimum of 2 votes required.
-    const threshold = Math.max(2, Math.ceil(room.players.length / 2));
+    const connectedCount = room.players.filter((p) => p.connected).length;
+    const threshold = Math.max(2, Math.ceil(connectedCount / 2));
     if (voters.size >= threshold) {
       room.kickVotes.delete(targetId);
       removeVotesForPlayer(room, targetId);
@@ -553,15 +571,6 @@ io.on('connection', (socket) => {
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
-});
-
-app.get('/api/random-fusion-pair', async (req, res) => {
-  try {
-    const fusionPair = await fetchRandomFusionPair();
-    res.json(fusionPair);
-  } catch (error) {
-    res.status(500).json({ error: 'Unable to generate fusion sprites. Please try again.' });
-  }
 });
 
 server.listen(PORT, () => {

@@ -9,7 +9,7 @@ A multiplayer drawing + deduction game inspired by Pokémon Infinite Fusion. Thi
 - **Live drawing canvas** synced via Socket.IO
 - **Timed witness viewing** (20 seconds)
 - **Scoring system** based on exact and evolution-line matches
-- **Random fusion fetching** with jsDelivr sprite pairs + auto reroll
+- **Random fusion fetching with Playwright** + manual fallback
 - **Docker Compose** setup for one-command startup
 
 ---
@@ -138,16 +138,11 @@ docker compose exec client sh
 
 ---
 
-# Random Fusion Fetching
+# Playwright Fusion Fetching
 
-The server now generates random fusion pairs using the **jsDelivr Infinite Fusion sprite repository** and a local Pokédex mapping (1–501). When the Mastermind clicks **Fetch Random Fusions**, the server returns two URLs:
+The server uses **Playwright (headless Chromium)** to fetch random fusions from https://infinite-fusion.net.
 
-```
-https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/X.Y.png
-https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/Y.X.png
-```
-
-If a sprite is missing, the server will automatically reroll up to 10 times so the button “just works.”
+If Playwright fails (site layout changes, rate limits, etc.), the Mastermind can **paste two image URLs** manually and optionally type the head/body Pokémon names.
 
 ---
 
@@ -186,8 +181,8 @@ The app now uses **same-origin Socket.IO** (no hardcoded `localhost:3000`). The 
 - Make sure the host is already running the lobby and the room code is correct.
 - If you are using the tunnel, make sure everyone uses the **same Cloudflare URL**.
 
-**Sprite not available**
-- Click **Fetch Random Fusions** again to reroll.
+**Playwright can't fetch fusions**
+- Use the manual fallback in the Mastermind screen.
 
 **My drawing isn't showing up**
 - Only the Sketch Artist can draw. The Witness ends the drawing stage.
