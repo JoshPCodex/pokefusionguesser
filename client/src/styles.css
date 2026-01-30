@@ -169,19 +169,6 @@ button:disabled {
   object-fit: contain;
 }
 
-.manual-fallback {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px dashed #cdd3ff;
-  border-radius: 12px;
-}
-
-.manual-entry {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 12px;
-}
 
 .canvas-wrapper {
   display: grid;

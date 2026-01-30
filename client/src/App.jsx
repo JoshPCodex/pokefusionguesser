@@ -26,13 +26,6 @@ const pokemonNames = [
   'Sylveon'
 ];
 
-const emptyFusionForm = {
-  imageUrl: '',
-  head: '',
-  body: '',
-  label: ''
-};
-
 const RoleBadge = ({ role }) => {
   const labels = {
     mastermind: 'Criminal Mastermind',
@@ -98,9 +91,11 @@ const DrawingBoard = ({
 
   const getPoint = (event) => {
     const rect = canvasRef.current.getBoundingClientRect();
+    const scaleX = canvasRef.current.width / rect.width;
+    const scaleY = canvasRef.current.height / rect.height;
     return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY
     };
   };
 
@@ -210,10 +205,6 @@ const App = () => {
   const [kickedNotice, setKickedNotice] = useState('');
   const [fusions, setFusions] = useState([]);
   const [fusionError, setFusionError] = useState('');
-  const [manualFusions, setManualFusions] = useState([
-    { ...emptyFusionForm },
-    { ...emptyFusionForm }
-  ]);
   const [crimeDescription, setCrimeDescription] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [strokes, setStrokes] = useState([]);
@@ -245,11 +236,6 @@ const App = () => {
       setRoom(null);
       setKickedNotice(message);
     });
-    socket.on('fusionsReady', (data) => {
-      setFusions(data);
-      setFusionError('');
-    });
-    socket.on('fusionFetchFailed', (message) => setFusionError(message));
     socket.on('drawingUpdate', (data) => setStrokes(data));
     socket.on('witnessTimer', ({ duration, startsAt }) => {
       const end = startsAt + duration * 1000;
@@ -265,8 +251,6 @@ const App = () => {
     return () => {
       socket.off('roomUpdate');
       socket.off('errorMessage');
-      socket.off('fusionsReady');
-      socket.off('fusionFetchFailed');
       socket.off('drawingUpdate');
       socket.off('witnessTimer');
       socket.off('playerIdentity');
@@ -308,18 +292,36 @@ const App = () => {
 
   const startRound = () => socket.emit('startRound');
 
-  const fetchFusions = () => {
+  const fetchFusions = async () => {
     if (!room?.code) {
       return;
     }
-    socket.emit('fetchFusions', { code: room.code });
-  };
-
-  const submitManualFusions = () => {
-    if (!room?.code) {
-      return;
+    try {
+      const response = await fetch('/api/random-fusion-pair');
+      if (!response.ok) {
+        throw new Error('Unable to fetch fusion sprites.');
+      }
+      const data = await response.json();
+      const generated = [
+        {
+          imageUrl: data.urlXY,
+          label: `${data.nameX} + ${data.nameY}`,
+          head: data.nameX,
+          body: data.nameY
+        },
+        {
+          imageUrl: data.urlYX,
+          label: `${data.nameY} + ${data.nameX}`,
+          head: data.nameY,
+          body: data.nameX
+        }
+      ];
+      setFusions(generated);
+      socket.emit('submitFusionPair', { code: room.code, fusions: generated });
+      setFusionError('');
+    } catch (error) {
+      setFusionError('Sprite not available yet. Please try again.');
     }
-    socket.emit('submitManualFusions', { code: room.code, fusions: manualFusions });
   };
 
   const selectFusion = (index) => {
@@ -390,17 +392,6 @@ const App = () => {
       return;
     }
     socket.emit('nextRound', { code: room.code });
-  };
-
-  const updateManualFusion = (index, field, value) => {
-    setManualFusions((prev) => {
-      const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
-      if (field === 'head' || field === 'body') {
-        updated[index].label = `${updated[index].head}/${updated[index].body}`;
-      }
-      return updated;
-    });
   };
 
   if (!room) {
@@ -490,7 +481,7 @@ const App = () => {
       {room.phase === 'mastermind' && myRole === 'mastermind' && (
         <section className="card">
           <h2>Mastermind Setup</h2>
-          <p>Fetch two random fusions or use the manual fallback.</p>
+          <p>Fetch two random fusion options.</p>
           <div className="button-row">
             <button type="button" onClick={fetchFusions}>
               Fetch Random Fusions
@@ -512,33 +503,6 @@ const App = () => {
               ))}
             </div>
           )}
-
-          <div className="manual-fallback">
-            <h3>Manual fallback</h3>
-            <p>Paste two image URLs and optional head/body names.</p>
-            {manualFusions.map((fusion, index) => (
-              <div key={`manual-${index}`} className="manual-entry">
-                <input
-                  placeholder="Image URL"
-                  value={fusion.imageUrl}
-                  onChange={(event) => updateManualFusion(index, 'imageUrl', event.target.value)}
-                />
-                <input
-                  placeholder="Head Pokémon"
-                  value={fusion.head}
-                  onChange={(event) => updateManualFusion(index, 'head', event.target.value)}
-                />
-                <input
-                  placeholder="Body Pokémon"
-                  value={fusion.body}
-                  onChange={(event) => updateManualFusion(index, 'body', event.target.value)}
-                />
-              </div>
-            ))}
-            <button type="button" onClick={submitManualFusions}>
-              Submit Manual Fusions
-            </button>
-          </div>
 
           <label className="full">
             Crime description
