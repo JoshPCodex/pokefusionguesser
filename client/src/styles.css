@@ -92,7 +92,7 @@ button:disabled {
 
 .player-list li {
   display: grid;
-  grid-template-columns: 1fr auto auto auto;
+  grid-template-columns: 1fr auto auto auto auto;
   gap: 12px;
   padding: 8px 0;
   border-bottom: 1px solid #f0f0f4;
@@ -106,6 +106,11 @@ button:disabled {
   background: #ffeed6;
   padding: 4px 8px;
   border-radius: 999px;
+  font-size: 12px;
+}
+
+.disconnected {
+  color: #9b9baa;
   font-size: 12px;
 }
 
@@ -192,6 +197,7 @@ button:disabled {
 
 canvas {
   width: 100%;
+  height: 420px;
   border-radius: 12px;
   border: 1px solid #d7d7e0;
   background: #ffffff;

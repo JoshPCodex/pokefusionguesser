@@ -62,6 +62,19 @@ const DrawingBoard = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
+    if (!canvas) {
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = rect.width * ratio;
+    canvas.height = rect.height * ratio;
+    const context = canvas.getContext('2d');
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
     const context = canvas.getContext('2d');
     context.clearRect(0, 0, canvas.width, canvas.height);
     strokes.forEach((stroke) => drawStroke(context, stroke));
@@ -83,18 +96,28 @@ const DrawingBoard = ({
     context.stroke();
   };
 
+  const getPoint = (event) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    const scaleX = canvasRef.current.width / rect.width;
+    const scaleY = canvasRef.current.height / rect.height;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY
+    };
+  };
+
   const startDrawing = (event) => {
     if (!canDraw || locked) {
       return;
     }
-    const rect = canvasRef.current.getBoundingClientRect();
-    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const point = getPoint(event);
     const stroke = {
       tool,
       color,
       size,
       points: [point]
     };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     setCurrentStroke(stroke);
     setDrawing(true);
   };
@@ -103,8 +126,7 @@ const DrawingBoard = ({
     if (!drawing || !currentStroke) {
       return;
     }
-    const rect = canvasRef.current.getBoundingClientRect();
-    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const point = getPoint(event);
     setCurrentStroke((prev) => ({
       ...prev,
       points: [...prev.points, point]
@@ -170,12 +192,10 @@ const DrawingBoard = ({
       </div>
       <canvas
         ref={canvasRef}
-        width={700}
-        height={420}
-        onMouseDown={startDrawing}
-        onMouseMove={draw}
-        onMouseUp={endDrawing}
-        onMouseLeave={endDrawing}
+        onPointerDown={startDrawing}
+        onPointerMove={draw}
+        onPointerUp={endDrawing}
+        onPointerLeave={endDrawing}
       />
     </div>
   );
@@ -183,10 +203,13 @@ const DrawingBoard = ({
 
 const App = () => {
   const [socket] = useState(() => io({ path: '/socket.io' }));
+  // Persist a stable playerId so reconnects restore roles after refreshes.
+  const [playerId, setPlayerId] = useState(() => localStorage.getItem('playerId') || '');
   const [name, setName] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [room, setRoom] = useState(null);
   const [error, setError] = useState('');
+  const [kickedNotice, setKickedNotice] = useState('');
   const [fusions, setFusions] = useState([]);
   const [fusionError, setFusionError] = useState('');
   const [manualFusions, setManualFusions] = useState([
@@ -199,8 +222,8 @@ const App = () => {
   const [guessA, setGuessA] = useState('');
   const [guessB, setGuessB] = useState('');
 
-  const myRole = useMemo(() => room?.roleMap?.[socket.id], [room, socket.id]);
-  const isHost = room?.hostId === socket.id;
+  const myRole = useMemo(() => room?.roleMap?.[playerId], [room, playerId]);
+  const isHost = room?.hostId === playerId;
 
   useEffect(() => {
     socket.on('roomUpdate', (data) => {
@@ -210,6 +233,20 @@ const App = () => {
       }
     });
     socket.on('errorMessage', (message) => setError(message));
+    socket.on('playerIdentity', ({ playerId: newPlayerId }) => {
+      if (!newPlayerId) {
+        return;
+      }
+      localStorage.setItem('playerId', newPlayerId);
+      setPlayerId(newPlayerId);
+    });
+    socket.on('kicked', (message) => {
+      localStorage.removeItem('playerId');
+      localStorage.setItem('kickedName', name.trim());
+      setPlayerId('');
+      setRoom(null);
+      setKickedNotice(message);
+    });
     socket.on('fusionsReady', (data) => {
       setFusions(data);
       setFusionError('');
@@ -234,16 +271,23 @@ const App = () => {
       socket.off('fusionFetchFailed');
       socket.off('drawingUpdate');
       socket.off('witnessTimer');
+      socket.off('playerIdentity');
+      socket.off('kicked');
     };
-  }, [socket]);
+  }, [socket, name]);
 
   const createRoom = () => {
     if (!name.trim()) {
       setError('Please enter a name.');
       return;
     }
+    if (localStorage.getItem('kickedName') === name.trim()) {
+      setError('Please choose a different name to rejoin this lobby.');
+      return;
+    }
     socket.emit('createRoom', { name });
     setError('');
+    setKickedNotice('');
   };
 
   const joinRoom = () => {
@@ -251,8 +295,17 @@ const App = () => {
       setError('Enter a name and room code.');
       return;
     }
-    socket.emit('joinRoom', { name, code: roomCode.trim().toUpperCase() });
+    if (localStorage.getItem('kickedName') === name.trim()) {
+      setError('Please choose a different name to rejoin this lobby.');
+      return;
+    }
+    socket.emit('joinRoom', {
+      name,
+      code: roomCode.trim().toUpperCase(),
+      playerId
+    });
     setError('');
+    setKickedNotice('');
   };
 
   const startRound = () => socket.emit('startRound');
@@ -327,6 +380,13 @@ const App = () => {
     socket.emit('submitGuess', { code: room.code, guessA, guessB });
   };
 
+  const voteKick = (targetId) => {
+    if (!room?.code) {
+      return;
+    }
+    socket.emit('voteKick', { code: room.code, targetId });
+  };
+
   const nextRound = () => {
     if (!room?.code) {
       return;
@@ -369,6 +429,7 @@ const App = () => {
             Room code
             <input value={roomCode} onChange={(event) => setRoomCode(event.target.value)} />
           </label>
+          {kickedNotice && <p className="error">{kickedNotice}</p>}
           {error && <p className="error">{error}</p>}
         </div>
       </div>
@@ -394,10 +455,25 @@ const App = () => {
         <ul className="player-list">
           {room.players.map((player) => (
             <li key={player.id}>
-              <span>{player.name}</span>
+              <span>
+                {player.name}
+                {!player.connected && <span className="disconnected"> (disconnected)</span>}
+              </span>
               <span className="score">{player.score} pts</span>
               <span className="role-label">{room.roleMap?.[player.id] || 'waiting'}</span>
               {player.id === room.hostId && <span className="host">Host</span>}
+              {player.id !== playerId && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => voteKick(player.id)}
+                >
+                  Vote Kick
+                  {room.voteCounts?.[player.id]
+                    ? ` (${room.voteCounts[player.id]})`
+                    : ''}
+                </button>
+              )}
             </li>
           ))}
         </ul>

@@ -92,14 +92,20 @@ const createRoomCode = () => {
 const getRoomState = (room) => ({
   code: room.code,
   hostId: room.hostId,
-  players: room.players,
+  players: room.players.map((player) => ({
+    id: player.id,
+    name: player.name,
+    score: player.score,
+    connected: player.connected
+  })),
   phase: room.phase,
   round: room.round,
   roleMap: room.roleMap,
   mastermindData: room.mastermindData,
   drawing: room.drawing,
   guess: room.guess,
-  reveal: room.reveal
+  reveal: room.reveal,
+  voteCounts: room.voteCounts
 });
 
 const assignRoles = (room) => {
@@ -112,7 +118,25 @@ const assignRoles = (room) => {
 };
 
 const broadcastRoom = (room) => {
+  room.voteCounts = Array.from(room.kickVotes.entries()).reduce((acc, [targetId, voters]) => {
+    acc[targetId] = voters.size;
+    return acc;
+  }, {});
   io.to(room.code).emit('roomUpdate', getRoomState(room));
+};
+
+const createPlayerId = () => `player_${Math.random().toString(36).slice(2, 10)}`;
+
+const getPlayerBySocket = (room, socketId) =>
+  room.players.find((player) => player.socketId === socketId);
+
+const normalizeNameValue = (value) => value.trim().toLowerCase();
+
+const removeVotesForPlayer = (room, playerId) => {
+  room.kickVotes.delete(playerId);
+  room.kickVotes.forEach((voters) => {
+    voters.delete(playerId);
+  });
 };
 
 const cacheFusion = (fusion) => {
@@ -169,10 +193,19 @@ const fetchTwoFusions = async () => {
 io.on('connection', (socket) => {
   socket.on('createRoom', ({ name }) => {
     const code = createRoomCode();
+    const playerId = createPlayerId();
     const room = {
       code,
-      hostId: socket.id,
-      players: [{ id: socket.id, name, score: 0 }],
+      hostId: playerId,
+      players: [
+        {
+          id: playerId,
+          socketId: socket.id,
+          name,
+          score: 0,
+          connected: true
+        }
+      ],
       phase: 'lobby',
       round: 0,
       roleMap: {},
@@ -193,35 +226,85 @@ io.on('connection', (socket) => {
       reveal: {
         correct: null
       },
-      timers: {}
+      timers: {},
+      kickVotes: new Map(),
+      kickedIds: new Set(),
+      kickedNames: new Set(),
+      voteCounts: {}
     };
     rooms.set(code, room);
     socket.join(code);
+    socket.emit('playerIdentity', { playerId });
     broadcastRoom(room);
   });
 
-  socket.on('joinRoom', ({ code, name }) => {
+  socket.on('joinRoom', ({ code, name, playerId }) => {
     const room = rooms.get(code);
     if (!room) {
       socket.emit('errorMessage', 'Room not found.');
       return;
     }
+    const normalizedName = normalizeNameValue(name);
+    if (room.kickedIds.has(playerId) || room.kickedNames.has(normalizedName)) {
+      socket.emit('kicked', 'You were kicked from this lobby. Choose a new name to rejoin.');
+      return;
+    }
+
+    // Reconnect flow: restore player by stable playerId and keep their role.
+    const existingPlayerById = playerId
+      ? room.players.find((player) => player.id === playerId)
+      : null;
+    if (existingPlayerById) {
+      existingPlayerById.socketId = socket.id;
+      existingPlayerById.connected = true;
+      socket.join(code);
+      socket.emit('playerIdentity', { playerId: existingPlayerById.id });
+      broadcastRoom(room);
+      return;
+    }
+
+    // Prevent duplicate names in the same lobby to avoid identity conflicts.
+    const duplicateName = room.players.find(
+      (player) => normalizeNameValue(player.name) === normalizedName
+    );
+    if (duplicateName) {
+      socket.emit('errorMessage', 'That name is already taken in this lobby.');
+      return;
+    }
+
     if (room.players.length >= 4) {
       socket.emit('errorMessage', 'Room already has 4 players.');
       return;
     }
-    room.players.push({ id: socket.id, name, score: 0 });
+
+    const newPlayerId = playerId || createPlayerId();
+    room.players.push({
+      id: newPlayerId,
+      socketId: socket.id,
+      name,
+      score: 0,
+      connected: true
+    });
     socket.join(code);
+    socket.emit('playerIdentity', { playerId: newPlayerId });
     broadcastRoom(room);
   });
 
   socket.on('startRound', () => {
-    const room = Array.from(rooms.values()).find((value) => value.hostId === socket.id);
+    const room = Array.from(rooms.values()).find((value) =>
+      value.players.some((player) => player.socketId === socket.id)
+    );
     if (!room) {
       socket.emit('errorMessage', 'Only the host can start rounds.');
       return;
     }
-    if (room.players.length < 4) {
+    const requestingPlayer = getPlayerBySocket(room, socket.id);
+    if (!requestingPlayer || room.hostId !== requestingPlayer.id) {
+      socket.emit('errorMessage', 'Only the host can start rounds.');
+      return;
+    }
+    const connectedPlayers = room.players.filter((player) => player.connected);
+    if (connectedPlayers.length < 4) {
       socket.emit('errorMessage', 'Need 4 players to start.');
       return;
     }
@@ -240,7 +323,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.roleMap[socket.id] !== 'mastermind') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'mastermind') {
       socket.emit('errorMessage', 'Only the Mastermind can fetch fusions.');
       return;
     }
@@ -259,7 +343,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.roleMap[socket.id] !== 'mastermind') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'mastermind') {
       socket.emit('errorMessage', 'Only the Mastermind can submit fusions.');
       return;
     }
@@ -273,7 +358,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.roleMap[socket.id] !== 'mastermind') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'mastermind') {
       socket.emit('errorMessage', 'Only the Mastermind can select a fusion.');
       return;
     }
@@ -308,7 +394,8 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'drawing') {
       return;
     }
-    if (room.roleMap[socket.id] !== 'artist') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'artist') {
       return;
     }
     room.drawing.strokes.push(stroke);
@@ -320,7 +407,8 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'drawing') {
       return;
     }
-    if (room.roleMap[socket.id] !== 'artist') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'artist') {
       return;
     }
     room.drawing.strokes.pop();
@@ -332,7 +420,8 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'drawing') {
       return;
     }
-    if (room.roleMap[socket.id] !== 'artist') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'artist') {
       return;
     }
     room.drawing.strokes = [];
@@ -352,7 +441,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.roleMap[socket.id] !== 'witness') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'witness') {
       socket.emit('errorMessage', 'Only the Witness can end the drawing stage.');
       return;
     }
@@ -366,7 +456,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.roleMap[socket.id] !== 'guesser') {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.roleMap[player.id] !== 'guesser') {
       socket.emit('errorMessage', 'Only the Guesser can submit guesses.');
       return;
     }
@@ -378,8 +469,8 @@ io.on('connection', (socket) => {
     room.reveal = {
       correct: room.mastermindData.selectedFusion
     };
-    room.players = room.players.map((player) =>
-      player.id === socket.id ? { ...player, score: player.score + points } : player
+    room.players = room.players.map((roomPlayer) =>
+      roomPlayer.id === player.id ? { ...roomPlayer, score: roomPlayer.score + points } : roomPlayer
     );
     room.phase = 'reveal';
     broadcastRoom(room);
@@ -390,7 +481,8 @@ io.on('connection', (socket) => {
     if (!room) {
       return;
     }
-    if (room.hostId !== socket.id) {
+    const player = getPlayerBySocket(room, socket.id);
+    if (!player || room.hostId !== player.id) {
       socket.emit('errorMessage', 'Only the host can start the next round.');
       return;
     }
@@ -404,21 +496,72 @@ io.on('connection', (socket) => {
     broadcastRoom(room);
   });
 
+  socket.on('voteKick', ({ code, targetId }) => {
+    const room = rooms.get(code);
+    if (!room) {
+      return;
+    }
+    const voter = getPlayerBySocket(room, socket.id);
+    if (!voter) {
+      return;
+    }
+    if (voter.id === targetId) {
+      socket.emit('errorMessage', 'You cannot vote to kick yourself.');
+      return;
+    }
+    const target = room.players.find((player) => player.id === targetId);
+    if (!target) {
+      socket.emit('errorMessage', 'Player not found.');
+      return;
+    }
+    if (room.kickedIds.has(targetId)) {
+      return;
+    }
+    const voters = room.kickVotes.get(targetId) || new Set();
+    voters.add(voter.id);
+    room.kickVotes.set(targetId, voters);
+
+    // Majority vote with a minimum of 2 votes required.
+    const threshold = Math.max(2, Math.ceil(room.players.length / 2));
+    if (voters.size >= threshold) {
+      room.kickVotes.delete(targetId);
+      removeVotesForPlayer(room, targetId);
+      room.kickedIds.add(targetId);
+      room.kickedNames.add(normalizeNameValue(target.name));
+      room.players = room.players.filter((player) => player.id !== targetId);
+      if (target.socketId) {
+        io.to(target.socketId).emit('kicked', 'You were kicked from this lobby.');
+        io.sockets.sockets.get(target.socketId)?.disconnect(true);
+      }
+      if (room.hostId === targetId && room.players.length > 0) {
+        room.hostId = room.players[0].id;
+      }
+      if (room.round > 0) {
+        assignRoles(room);
+      }
+      if (room.players.length < 4) {
+        room.phase = 'lobby';
+      }
+    }
+    broadcastRoom(room);
+  });
+
   socket.on('disconnect', () => {
     rooms.forEach((room) => {
-      const playerIndex = room.players.findIndex((player) => player.id === socket.id);
-      if (playerIndex === -1) {
+      const player = room.players.find((candidate) => candidate.socketId === socket.id);
+      if (!player) {
         return;
       }
-      room.players.splice(playerIndex, 1);
-      if (room.players.length === 0) {
+      player.connected = false;
+      player.socketId = null;
+      removeVotesForPlayer(room, player.id);
+      if (room.players.every((candidate) => !candidate.connected)) {
         rooms.delete(room.code);
         return;
       }
-      if (room.hostId === socket.id) {
-        room.hostId = room.players[0].id;
+      if (room.players.length < 4) {
+        room.phase = 'lobby';
       }
-      assignRoles(room);
       broadcastRoom(room);
     });
   });
