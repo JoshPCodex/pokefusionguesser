@@ -1,5 +1,3 @@
-version: '3.9'
-
 services:
   server:
     build:
@@ -26,3 +24,12 @@ services:
     command: npm run dev -- --host 0.0.0.0 --port 5173
     depends_on:
       - server
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: pokefusionguesser-tunnel
+    command: tunnel --url http://client:5173
+    depends_on:
+      - client
+    restart: unless-stopped
+
