@@ -9,7 +9,7 @@ A multiplayer drawing + deduction game inspired by Pokémon Infinite Fusion. Thi
 - **Live drawing canvas** synced via Socket.IO
 - **Timed witness viewing** (20 seconds)
 - **Scoring system** based on exact and evolution-line matches
-- **Random fusion fetching with Playwright** + manual fallback
+- **Random fusion fetching** with jsDelivr sprite pairs + auto reroll
 - **Docker Compose** setup for one-command startup
 
 ---
@@ -60,6 +60,7 @@ https://random-words.trycloudflare.com
 1. Open the app in **four browser windows** (or devices).
 2. Enter a name and **Create Lobby** in one window.
 3. Copy the room code and **Join Lobby** in the other three windows.
+   - If the lobby is full, you can choose **Join as Spectator**.
 4. The host clicks **Start Round**.
 5. Follow the on-screen role instructions.
 
@@ -138,11 +139,16 @@ docker compose exec client sh
 
 ---
 
-# Playwright Fusion Fetching
+# Random Fusion Fetching
 
-The server uses **Playwright (headless Chromium)** to fetch random fusions from https://infinite-fusion.net.
+The server now generates random fusion pairs using the **jsDelivr Infinite Fusion sprite repository** and a local Pokédex mapping (1–501). When the Mastermind clicks **Fetch Random Fusions**, the server returns two URLs:
 
-If Playwright fails (site layout changes, rate limits, etc.), the Mastermind can **paste two image URLs** manually and optionally type the head/body Pokémon names.
+```
+https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/X.Y.png
+https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/Y.X.png
+```
+
+If a sprite is missing, the server will automatically reroll up to 10 times so the button “just works.”
 
 ---
 
@@ -181,8 +187,11 @@ The app now uses **same-origin Socket.IO** (no hardcoded `localhost:3000`). The 
 - Make sure the host is already running the lobby and the room code is correct.
 - If you are using the tunnel, make sure everyone uses the **same Cloudflare URL**.
 
-**Playwright can't fetch fusions**
-- Use the manual fallback in the Mastermind screen.
+**Sprite not available**
+- Click **Fetch Random Fusions** again to reroll.
+
+**Chat seems paused**
+- The Guesser’s chat pauses during the Witness/Drawing/Guessing phases. It resumes after the Guesser submits their guess and shows any missed messages.
 
 **My drawing isn't showing up**
 - Only the Sketch Artist can draw. The Witness ends the drawing stage.

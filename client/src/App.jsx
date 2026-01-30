@@ -26,19 +26,13 @@ const pokemonNames = [
   'Sylveon'
 ];
 
-const emptyFusionForm = {
-  imageUrl: '',
-  head: '',
-  body: '',
-  label: ''
-};
-
 const RoleBadge = ({ role }) => {
   const labels = {
     mastermind: 'Criminal Mastermind',
     witness: 'Eye Witness',
     artist: 'Sketch Artist',
-    guesser: 'Guesser'
+    guesser: 'Guesser',
+    spectator: 'Spectator'
   };
 
   return <span className={`role role-${role}`}>{labels[role] || 'Waiting'}</span>;
@@ -98,9 +92,11 @@ const DrawingBoard = ({
 
   const getPoint = (event) => {
     const rect = canvasRef.current.getBoundingClientRect();
+    const scaleX = canvasRef.current.width / rect.width;
+    const scaleY = canvasRef.current.height / rect.height;
     return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY
     };
   };
 
@@ -203,17 +199,18 @@ const App = () => {
   const [socket] = useState(() => io({ path: '/socket.io' }));
   // Persist a stable playerId so reconnects restore roles after refreshes.
   const [playerId, setPlayerId] = useState(() => localStorage.getItem('playerId') || '');
+  const [spectatorId, setSpectatorId] = useState(() => localStorage.getItem('spectatorId') || '');
   const [name, setName] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [room, setRoom] = useState(null);
   const [error, setError] = useState('');
   const [kickedNotice, setKickedNotice] = useState('');
+  const [canSpectate, setCanSpectate] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatNotice, setChatNotice] = useState('');
   const [fusions, setFusions] = useState([]);
   const [fusionError, setFusionError] = useState('');
-  const [manualFusions, setManualFusions] = useState([
-    { ...emptyFusionForm },
-    { ...emptyFusionForm }
-  ]);
   const [crimeDescription, setCrimeDescription] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [strokes, setStrokes] = useState([]);
@@ -222,6 +219,9 @@ const App = () => {
 
   const myRole = useMemo(() => room?.roleMap?.[playerId], [room, playerId]);
   const isHost = room?.hostId === playerId;
+  const isSpectator = Boolean(spectatorId) && !playerId;
+  const chatPausedForMe = room?.chatPausedForGuesser && myRole === 'guesser';
+  const displayRole = isSpectator ? 'spectator' : myRole;
 
   useEffect(() => {
     socket.on('roomUpdate', (data) => {
@@ -229,27 +229,57 @@ const App = () => {
       if (data?.drawing?.strokes) {
         setStrokes(data.drawing.strokes);
       }
+      if (data?.chatPausedForGuesser && myRole === 'guesser') {
+        setChatNotice('Chat is paused for you until you submit your guess.');
+      } else {
+        setChatNotice('');
+      }
     });
-    socket.on('errorMessage', (message) => setError(message));
+    socket.on('errorMessage', (message) => {
+      setError(message);
+      if (message === 'Room already has 4 players.') {
+        setCanSpectate(true);
+      } else {
+        setCanSpectate(false);
+      }
+    });
     socket.on('playerIdentity', ({ playerId: newPlayerId }) => {
       if (!newPlayerId) {
         return;
       }
       localStorage.setItem('playerId', newPlayerId);
       setPlayerId(newPlayerId);
+      setSpectatorId('');
+      localStorage.removeItem('spectatorId');
+    });
+    socket.on('spectatorIdentity', ({ spectatorId: newSpectatorId }) => {
+      if (!newSpectatorId) {
+        return;
+      }
+      localStorage.setItem('spectatorId', newSpectatorId);
+      setSpectatorId(newSpectatorId);
+      setPlayerId('');
+      localStorage.removeItem('playerId');
     });
     socket.on('kicked', (message) => {
       localStorage.removeItem('playerId');
+      localStorage.removeItem('spectatorId');
       localStorage.setItem('kickedName', name.trim());
       setPlayerId('');
+      setSpectatorId('');
       setRoom(null);
       setKickedNotice(message);
     });
-    socket.on('fusionsReady', (data) => {
-      setFusions(data);
-      setFusionError('');
+    socket.on('chatHistory', (messages) => {
+      setChatMessages(messages);
     });
-    socket.on('fusionFetchFailed', (message) => setFusionError(message));
+    socket.on('chatMessage', (message) => {
+      setChatMessages((prev) => [...prev, message]);
+    });
+    socket.on('chatCatchUp', (messages) => {
+      setChatMessages((prev) => [...prev, ...messages]);
+      setChatNotice('');
+    });
     socket.on('drawingUpdate', (data) => setStrokes(data));
     socket.on('witnessTimer', ({ duration, startsAt }) => {
       const end = startsAt + duration * 1000;
@@ -265,14 +295,16 @@ const App = () => {
     return () => {
       socket.off('roomUpdate');
       socket.off('errorMessage');
-      socket.off('fusionsReady');
-      socket.off('fusionFetchFailed');
       socket.off('drawingUpdate');
       socket.off('witnessTimer');
       socket.off('playerIdentity');
+      socket.off('spectatorIdentity');
       socket.off('kicked');
+      socket.off('chatHistory');
+      socket.off('chatMessage');
+      socket.off('chatCatchUp');
     };
-  }, [socket, name]);
+  }, [socket, name, myRole]);
 
   const createRoom = () => {
     if (!name.trim()) {
@@ -286,6 +318,7 @@ const App = () => {
     socket.emit('createRoom', { name });
     setError('');
     setKickedNotice('');
+    setCanSpectate(false);
   };
 
   const joinRoom = () => {
@@ -304,22 +337,56 @@ const App = () => {
     });
     setError('');
     setKickedNotice('');
+    setCanSpectate(false);
+  };
+
+  const joinSpectator = () => {
+    if (!name.trim() || !roomCode.trim()) {
+      setError('Enter a name and room code.');
+      return;
+    }
+    socket.emit('joinSpectator', {
+      name,
+      code: roomCode.trim().toUpperCase(),
+      spectatorId
+    });
+    setError('');
+    setKickedNotice('');
+    setCanSpectate(false);
   };
 
   const startRound = () => socket.emit('startRound');
 
-  const fetchFusions = () => {
+  const fetchFusions = async () => {
     if (!room?.code) {
       return;
     }
-    socket.emit('fetchFusions', { code: room.code });
-  };
-
-  const submitManualFusions = () => {
-    if (!room?.code) {
-      return;
+    try {
+      const response = await fetch('/api/random-fusion-pair');
+      if (!response.ok) {
+        throw new Error('Unable to fetch fusion sprites.');
+      }
+      const data = await response.json();
+      const generated = [
+        {
+          imageUrl: data.urlXY,
+          label: `${data.nameX} + ${data.nameY}`,
+          head: data.nameX,
+          body: data.nameY
+        },
+        {
+          imageUrl: data.urlYX,
+          label: `${data.nameY} + ${data.nameX}`,
+          head: data.nameY,
+          body: data.nameX
+        }
+      ];
+      setFusions(generated);
+      socket.emit('submitFusionPair', { code: room.code, fusions: generated });
+      setFusionError('');
+    } catch (error) {
+      setFusionError('Sprite not available yet. Please try again.');
     }
-    socket.emit('submitManualFusions', { code: room.code, fusions: manualFusions });
   };
 
   const selectFusion = (index) => {
@@ -378,6 +445,14 @@ const App = () => {
     socket.emit('submitGuess', { code: room.code, guessA, guessB });
   };
 
+  const sendChat = () => {
+    if (!room?.code || !chatInput.trim() || chatPausedForMe) {
+      return;
+    }
+    socket.emit('sendChat', { code: room.code, message: chatInput });
+    setChatInput('');
+  };
+
   const voteKick = (targetId) => {
     if (!room?.code) {
       return;
@@ -390,17 +465,6 @@ const App = () => {
       return;
     }
     socket.emit('nextRound', { code: room.code });
-  };
-
-  const updateManualFusion = (index, field, value) => {
-    setManualFusions((prev) => {
-      const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
-      if (field === 'head' || field === 'body') {
-        updated[index].label = `${updated[index].head}/${updated[index].body}`;
-      }
-      return updated;
-    });
   };
 
   if (!room) {
@@ -422,6 +486,11 @@ const App = () => {
             <button type="button" onClick={joinRoom}>
               Join Lobby
             </button>
+            {canSpectate && (
+              <button type="button" className="ghost" onClick={joinSpectator}>
+                Join as Spectator
+              </button>
+            )}
           </div>
           <label>
             Room code
@@ -444,7 +513,7 @@ const App = () => {
           </p>
         </div>
         <div>
-          <p>Role: <RoleBadge role={myRole} /></p>
+          <p>Role: <RoleBadge role={displayRole} /></p>
         </div>
       </header>
 
@@ -475,6 +544,24 @@ const App = () => {
             </li>
           ))}
         </ul>
+        {room.spectators?.length > 0 && (
+          <>
+            <h3>Spectators</h3>
+            <ul className="player-list">
+              {room.spectators.map((spectator) => (
+                <li key={spectator.id}>
+                  <span>
+                    {spectator.name}
+                    {!spectator.connected && (
+                      <span className="disconnected"> (disconnected)</span>
+                    )}
+                  </span>
+                  <span className="role-label">spectator</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {room.phase === 'lobby' && (
           <div className="button-row">
             <p>Waiting for 4 players to join.</p>
@@ -487,10 +574,39 @@ const App = () => {
         )}
       </section>
 
+      <section className="card">
+        <h2>Lobby Chat</h2>
+        {chatNotice && <p className="notice">{chatNotice}</p>}
+        {chatPausedForMe && (
+          <p className="notice">
+            Chat will resume after you submit your guess. You can still read previous messages.
+          </p>
+        )}
+        <div className="chat-log">
+          {chatMessages.map((message) => (
+            <div key={message.id} className="chat-message">
+              <span className="chat-name">{message.name}:</span>
+              <span>{message.text}</span>
+            </div>
+          ))}
+        </div>
+        <div className="chat-input">
+          <input
+            value={chatInput}
+            placeholder={chatPausedForMe ? 'Chat paused while you guess.' : 'Type a message...'}
+            onChange={(event) => setChatInput(event.target.value)}
+            disabled={chatPausedForMe}
+          />
+          <button type="button" onClick={sendChat} disabled={chatPausedForMe}>
+            Send
+          </button>
+        </div>
+      </section>
+
       {room.phase === 'mastermind' && myRole === 'mastermind' && (
         <section className="card">
           <h2>Mastermind Setup</h2>
-          <p>Fetch two random fusions or use the manual fallback.</p>
+          <p>Fetch two random fusion options.</p>
           <div className="button-row">
             <button type="button" onClick={fetchFusions}>
               Fetch Random Fusions
@@ -512,33 +628,6 @@ const App = () => {
               ))}
             </div>
           )}
-
-          <div className="manual-fallback">
-            <h3>Manual fallback</h3>
-            <p>Paste two image URLs and optional head/body names.</p>
-            {manualFusions.map((fusion, index) => (
-              <div key={`manual-${index}`} className="manual-entry">
-                <input
-                  placeholder="Image URL"
-                  value={fusion.imageUrl}
-                  onChange={(event) => updateManualFusion(index, 'imageUrl', event.target.value)}
-                />
-                <input
-                  placeholder="Head Pokémon"
-                  value={fusion.head}
-                  onChange={(event) => updateManualFusion(index, 'head', event.target.value)}
-                />
-                <input
-                  placeholder="Body Pokémon"
-                  value={fusion.body}
-                  onChange={(event) => updateManualFusion(index, 'body', event.target.value)}
-                />
-              </div>
-            ))}
-            <button type="button" onClick={submitManualFusions}>
-              Submit Manual Fusions
-            </button>
-          </div>
 
           <label className="full">
             Crime description

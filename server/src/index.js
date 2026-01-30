@@ -1,7 +1,6 @@
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
-import { chromium } from 'playwright';
 import fs from 'fs';
 import path from 'path';
 
@@ -17,6 +16,8 @@ const PORT = process.env.PORT || 3000;
 
 const evolutionDataPath = path.join(process.cwd(), 'data', 'evolutionFamilies.json');
 const evolutionFamilies = JSON.parse(fs.readFileSync(evolutionDataPath, 'utf-8'));
+const pokedexDataPath = path.join(process.cwd(), 'src', 'pokedex.json');
+const pokedex = JSON.parse(fs.readFileSync(pokedexDataPath, 'utf-8'));
 
 const rooms = new Map();
 const recentFusionCache = [];
@@ -98,6 +99,11 @@ const getRoomState = (room) => ({
     score: player.score,
     connected: player.connected
   })),
+  spectators: room.spectators.map((spectator) => ({
+    id: spectator.id,
+    name: spectator.name,
+    connected: spectator.connected
+  })),
   phase: room.phase,
   round: room.round,
   roleMap: room.roleMap,
@@ -105,7 +111,9 @@ const getRoomState = (room) => ({
   drawing: room.drawing,
   guess: room.guess,
   reveal: room.reveal,
-  voteCounts: room.voteCounts
+  voteCounts: room.voteCounts,
+  chatPausedForGuesser: room.chatPausedForGuesser,
+  chatGuesserId: room.chatGuesserId
 });
 
 const assignRoles = (room) => {
@@ -122,6 +130,8 @@ const broadcastRoom = (room) => {
     acc[targetId] = voters.size;
     return acc;
   }, {});
+  room.chatPausedForGuesser = ['witness', 'drawing', 'guessing'].includes(room.phase);
+  room.chatGuesserId = Object.entries(room.roleMap).find(([, role]) => role === 'guesser')?.[0] || null;
   io.to(room.code).emit('roomUpdate', getRoomState(room));
 };
 
@@ -129,6 +139,9 @@ const createPlayerId = () => `player_${Math.random().toString(36).slice(2, 10)}`
 
 const getPlayerBySocket = (room, socketId) =>
   room.players.find((player) => player.socketId === socketId);
+
+const getSpectatorBySocket = (room, socketId) =>
+  room.spectators.find((spectator) => spectator.socketId === socketId);
 
 const normalizeNameValue = (value) => value.trim().toLowerCase();
 
@@ -139,6 +152,31 @@ const removeVotesForPlayer = (room, playerId) => {
   });
 };
 
+const sendChatHistory = (socket, room, participant) => {
+  socket.emit('chatHistory', room.chatMessages);
+  participant.lastChatSeen = room.chatMessages.length
+    ? room.chatMessages[room.chatMessages.length - 1].id
+    : 0;
+};
+
+const deliverChatMessage = (room, message) => {
+  const guesserId = room.chatGuesserId;
+  const guesser = room.players.find((player) => player.id === guesserId);
+  if (room.chatPausedForGuesser && guesser?.socketId) {
+    io.to(room.code).except(guesser.socketId).emit('chatMessage', message);
+  } else {
+    io.to(room.code).emit('chatMessage', message);
+  }
+  room.players.forEach((player) => {
+    if (!room.chatPausedForGuesser || player.id !== guesserId) {
+      player.lastChatSeen = message.id;
+    }
+  });
+  room.spectators.forEach((spectator) => {
+    spectator.lastChatSeen = message.id;
+  });
+};
+
 const cacheFusion = (fusion) => {
   recentFusionCache.unshift(fusion.imageUrl);
   if (recentFusionCache.length > CACHE_LIMIT) {
@@ -146,48 +184,52 @@ const cacheFusion = (fusion) => {
   }
 };
 
-const fetchRandomFusion = async () => {
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
-  await page.goto('https://infinite-fusion.net', { waitUntil: 'networkidle' });
-  await page.click('text=Random');
-  await page.waitForTimeout(1500);
+const getRandomId = () => Math.floor(Math.random() * 501) + 1;
 
-  const fusion = await page.evaluate(() => {
-    const image = document.querySelector('img')?.src || '';
-    const titleText = document.querySelector('h1, h2')?.textContent || '';
-    const altText = document.querySelector('img')?.alt || '';
-    return {
-      imageUrl: image,
-      label: titleText.trim() || altText.trim(),
-      head: '',
-      body: ''
-    };
-  });
+const buildFusionUrls = (x, y) => ({
+  urlXY: `https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/${x}.${y}.png`,
+  urlYX: `https://cdn.jsdelivr.net/gh/fusiondex-org/infinite-fusion-graphics/custom/${y}.${x}.png`
+});
 
-  await browser.close();
-
-  if (!fusion.imageUrl) {
-    throw new Error('Failed to fetch fusion image');
+const checkImageExists = async (url) => {
+  try {
+    const response = await fetch(url, { method: 'HEAD' });
+    return response.ok;
+  } catch (error) {
+    return false;
   }
-
-  if (recentFusionCache.includes(fusion.imageUrl)) {
-    return fetchRandomFusion();
-  }
-
-  cacheFusion(fusion);
-  return fusion;
 };
 
-const fetchTwoFusions = async () => {
-  const fusionA = await fetchRandomFusion();
-  let fusionB = await fetchRandomFusion();
-  let attempts = 0;
-  while (fusionA.imageUrl === fusionB.imageUrl && attempts < 5) {
-    fusionB = await fetchRandomFusion();
-    attempts += 1;
+const fetchRandomFusionPair = async (maxAttempts = 10) => {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const x = getRandomId();
+    let y = getRandomId();
+    while (y === x) {
+      y = getRandomId();
+    }
+    const { urlXY, urlYX } = buildFusionUrls(x, y);
+    const [existsXY, existsYX] = await Promise.all([
+      checkImageExists(urlXY),
+      checkImageExists(urlYX)
+    ]);
+    if (!existsXY || !existsYX) {
+      continue;
+    }
+    if (recentFusionCache.includes(urlXY) || recentFusionCache.includes(urlYX)) {
+      continue;
+    }
+    cacheFusion({ imageUrl: urlXY });
+    cacheFusion({ imageUrl: urlYX });
+    return {
+      x,
+      y,
+      nameX: pokedex[String(x)] || `#${x}`,
+      nameY: pokedex[String(y)] || `#${y}`,
+      urlXY,
+      urlYX
+    };
   }
-  return [fusionA, fusionB];
+  throw new Error('Unable to find available fusion sprites.');
 };
 
 io.on('connection', (socket) => {
@@ -203,9 +245,11 @@ io.on('connection', (socket) => {
           socketId: socket.id,
           name,
           score: 0,
-          connected: true
+          connected: true,
+          lastChatSeen: 0
         }
       ],
+      spectators: [],
       phase: 'lobby',
       round: 0,
       roleMap: {},
@@ -230,11 +274,16 @@ io.on('connection', (socket) => {
       kickVotes: new Map(),
       kickedIds: new Set(),
       kickedNames: new Set(),
-      voteCounts: {}
+      voteCounts: {},
+      chatMessages: [],
+      chatPausedForGuesser: false,
+      chatGuesserId: null,
+      chatMessageId: 0
     };
     rooms.set(code, room);
     socket.join(code);
     socket.emit('playerIdentity', { playerId });
+    sendChatHistory(socket, room, room.players[0]);
     broadcastRoom(room);
   });
 
@@ -259,6 +308,7 @@ io.on('connection', (socket) => {
       existingPlayerById.connected = true;
       socket.join(code);
       socket.emit('playerIdentity', { playerId: existingPlayerById.id });
+      sendChatHistory(socket, room, existingPlayerById);
       broadcastRoom(room);
       return;
     }
@@ -272,8 +322,7 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const connectedCount = room.players.filter((p) => p.connected).length;
-    if (connectedCount >= 4) {
+    if (room.players.length >= 4) {
       socket.emit('errorMessage', 'Room already has 4 players.');
       return;
     }
@@ -284,10 +333,59 @@ io.on('connection', (socket) => {
       socketId: socket.id,
       name,
       score: 0,
-      connected: true
+      connected: true,
+      lastChatSeen: 0
     });
     socket.join(code);
     socket.emit('playerIdentity', { playerId: newPlayerId });
+    sendChatHistory(socket, room, room.players[room.players.length - 1]);
+    broadcastRoom(room);
+  });
+
+  socket.on('joinSpectator', ({ code, name, spectatorId }) => {
+    const room = rooms.get(code);
+    if (!room) {
+      socket.emit('errorMessage', 'Room not found.');
+      return;
+    }
+    const normalizedName = normalizeNameValue(name);
+    if (room.kickedNames.has(normalizedName)) {
+      socket.emit('kicked', 'You were kicked from this lobby. Choose a new name to rejoin.');
+      return;
+    }
+    const existingSpectator = spectatorId
+      ? room.spectators.find((spectator) => spectator.id === spectatorId)
+      : null;
+    if (existingSpectator) {
+      existingSpectator.socketId = socket.id;
+      existingSpectator.connected = true;
+      socket.join(code);
+      socket.emit('spectatorIdentity', { spectatorId: existingSpectator.id });
+      sendChatHistory(socket, room, existingSpectator);
+      broadcastRoom(room);
+      return;
+    }
+    const duplicateName = room.players.some(
+      (player) => normalizeNameValue(player.name) === normalizedName
+    ) || room.spectators.some(
+      (spectator) => normalizeNameValue(spectator.name) === normalizedName
+    );
+    if (duplicateName) {
+      socket.emit('errorMessage', 'That name is already taken in this lobby.');
+      return;
+    }
+    const newSpectatorId = spectatorId || createPlayerId();
+    const spectator = {
+      id: newSpectatorId,
+      socketId: socket.id,
+      name,
+      connected: true,
+      lastChatSeen: 0
+    };
+    room.spectators.push(spectator);
+    socket.join(code);
+    socket.emit('spectatorIdentity', { spectatorId: newSpectatorId });
+    sendChatHistory(socket, room, spectator);
     broadcastRoom(room);
   });
 
@@ -319,27 +417,7 @@ io.on('connection', (socket) => {
     broadcastRoom(room);
   });
 
-  socket.on('fetchFusions', async ({ code }) => {
-    const room = rooms.get(code);
-    if (!room) {
-      return;
-    }
-    const player = getPlayerBySocket(room, socket.id);
-    if (!player || room.roleMap[player.id] !== 'mastermind') {
-      socket.emit('errorMessage', 'Only the Mastermind can fetch fusions.');
-      return;
-    }
-    try {
-      const fusions = await fetchTwoFusions();
-      room.mastermindData.fusions = fusions;
-      socket.emit('fusionsReady', fusions);
-      broadcastRoom(room);
-    } catch (error) {
-      socket.emit('fusionFetchFailed', 'Playwright failed to fetch random fusions. Use manual fallback.');
-    }
-  });
-
-  socket.on('submitManualFusions', ({ code, fusions }) => {
+  socket.on('submitFusionPair', ({ code, fusions }) => {
     const room = rooms.get(code);
     if (!room) {
       return;
@@ -350,7 +428,6 @@ io.on('connection', (socket) => {
       return;
     }
     room.mastermindData.fusions = fusions;
-    socket.emit('fusionsReady', fusions);
     broadcastRoom(room);
   });
 
@@ -474,6 +551,11 @@ io.on('connection', (socket) => {
       roomPlayer.id === player.id ? { ...roomPlayer, score: roomPlayer.score + points } : roomPlayer
     );
     room.phase = 'reveal';
+    const missedMessages = room.chatMessages.filter((message) => message.id > player.lastChatSeen);
+    if (missedMessages.length && player.socketId) {
+      io.to(player.socketId).emit('chatCatchUp', missedMessages);
+      player.lastChatSeen = room.chatMessages[room.chatMessages.length - 1].id;
+    }
     broadcastRoom(room);
   });
 
@@ -523,8 +605,7 @@ io.on('connection', (socket) => {
     room.kickVotes.set(targetId, voters);
 
     // Majority vote with a minimum of 2 votes required.
-    const connectedCount = room.players.filter((p) => p.connected).length;
-    const threshold = Math.max(2, Math.ceil(connectedCount / 2));
+    const threshold = Math.max(2, Math.ceil(room.players.length / 2));
     if (voters.size >= threshold) {
       room.kickVotes.delete(targetId);
       removeVotesForPlayer(room, targetId);
@@ -548,21 +629,58 @@ io.on('connection', (socket) => {
     broadcastRoom(room);
   });
 
+  socket.on('sendChat', ({ code, message }) => {
+    const room = rooms.get(code);
+    if (!room) {
+      return;
+    }
+    const trimmed = message?.trim();
+    if (!trimmed) {
+      return;
+    }
+    const player = getPlayerBySocket(room, socket.id);
+    const spectator = player ? null : getSpectatorBySocket(room, socket.id);
+    if (!player && !spectator) {
+      return;
+    }
+    const senderName = player?.name || spectator?.name || 'Unknown';
+    room.chatMessageId += 1;
+    const chatMessage = {
+      id: room.chatMessageId,
+      name: senderName,
+      text: trimmed,
+      at: Date.now()
+    };
+    room.chatMessages.push(chatMessage);
+    deliverChatMessage(room, chatMessage);
+  });
+
   socket.on('disconnect', () => {
     rooms.forEach((room) => {
       const player = room.players.find((candidate) => candidate.socketId === socket.id);
-      if (!player) {
+      if (player) {
+        player.connected = false;
+        player.socketId = null;
+        removeVotesForPlayer(room, player.id);
+        if (room.players.every((candidate) => !candidate.connected) && room.spectators.length === 0) {
+          rooms.delete(room.code);
+          return;
+        }
+        if (room.players.length < 4) {
+          room.phase = 'lobby';
+        }
+        broadcastRoom(room);
         return;
       }
-      player.connected = false;
-      player.socketId = null;
-      removeVotesForPlayer(room, player.id);
-      if (room.players.every((candidate) => !candidate.connected)) {
+      const spectator = room.spectators.find((candidate) => candidate.socketId === socket.id);
+      if (!spectator) {
+        return;
+      }
+      spectator.connected = false;
+      spectator.socketId = null;
+      if (room.players.every((candidate) => !candidate.connected) && room.spectators.every((candidate) => !candidate.connected)) {
         rooms.delete(room.code);
         return;
-      }
-      if (room.players.length < 4) {
-        room.phase = 'lobby';
       }
       broadcastRoom(room);
     });
@@ -571,6 +689,15 @@ io.on('connection', (socket) => {
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+app.get('/api/random-fusion-pair', async (req, res) => {
+  try {
+    const fusionPair = await fetchRandomFusionPair();
+    res.json(fusionPair);
+  } catch (error) {
+    res.status(500).json({ error: 'Unable to generate fusion sprites. Please try again.' });
+  }
 });
 
 server.listen(PORT, () => {
