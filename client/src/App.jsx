@@ -98,11 +98,9 @@ const DrawingBoard = ({
 
   const getPoint = (event) => {
     const rect = canvasRef.current.getBoundingClientRect();
-    const scaleX = canvasRef.current.width / rect.width;
-    const scaleY = canvasRef.current.height / rect.height;
     return {
-      x: (event.clientX - rect.left) * scaleX,
-      y: (event.clientY - rect.top) * scaleY
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top
     };
   };
 

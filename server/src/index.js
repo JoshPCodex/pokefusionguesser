@@ -272,7 +272,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    if (room.players.length >= 4) {
+    const connectedCount = room.players.filter((p) => p.connected).length;
+    if (connectedCount >= 4) {
       socket.emit('errorMessage', 'Room already has 4 players.');
       return;
     }
@@ -522,7 +523,8 @@ io.on('connection', (socket) => {
     room.kickVotes.set(targetId, voters);
 
     // Majority vote with a minimum of 2 votes required.
-    const threshold = Math.max(2, Math.ceil(room.players.length / 2));
+    const connectedCount = room.players.filter((p) => p.connected).length;
+    const threshold = Math.max(2, Math.ceil(connectedCount / 2));
     if (voters.size >= threshold) {
       room.kickVotes.delete(targetId);
       removeVotesForPlayer(room, targetId);
