@@ -29,14 +29,28 @@ docker compose up --build
 ```
 
 This will start:
-- **Client (React + Vite)** → http://localhost:5173
-- **Server (Express + Socket.IO)** → http://localhost:3000
+- **Reverse proxy (Nginx)** → http://localhost:5173 (single entrypoint)
+- **Client (React + Vite)** → internal service
+- **Server (Express + Socket.IO)** → internal service
+- **Cloudflare Quick Tunnel** → public URL printed in logs
 
 ## 3) Open the app
 Open your browser to:
 
 ```
 http://localhost:5173
+```
+
+If you want to share with friends over the internet, copy the **Cloudflare quick tunnel URL** from logs:
+
+```bash
+docker compose logs -f cloudflared
+```
+
+Look for a line like:
+
+```
+https://random-words.trycloudflare.com
 ```
 
 ---
@@ -48,6 +62,27 @@ http://localhost:5173
 3. Copy the room code and **Join Lobby** in the other three windows.
 4. The host clicks **Start Round**.
 5. Follow the on-screen role instructions.
+
+---
+
+# Quick Verification Checklist
+
+After `docker compose up --build`, verify:
+
+1. **Logs show Cloudflare URL**
+   ```bash
+   docker compose logs -f cloudflared
+   ```
+   You should see a `https://*.trycloudflare.com` URL.
+
+2. **Local browser test**
+   - Open http://localhost:5173
+   - Click **Create Lobby** → you should see a room code and yourself in the player list.
+
+3. **Remote browser test**
+   - Share the Cloudflare URL with a friend.
+   - They should be able to **Join Lobby** using the room code.
+   - Try drawing and confirm both sides see strokes in real time.
 
 ---
 
@@ -122,11 +157,9 @@ If Playwright fails (site layout changes, rate limits, etc.), the Mastermind can
 
 ---
 
-# Environment Variables
+# Networking model (important for tunnels)
 
-These are already wired in `docker-compose.yml`, but this is how they are used:
-
-- **VITE_SERVER_URL** → tells the client where the Socket.IO server lives
+The app now uses **same-origin Socket.IO** (no hardcoded `localhost:3000`). The reverse proxy routes `/socket.io` to the server container, so both local and Cloudflare tunnel access work without changing client code.
 
 ---
 
@@ -146,6 +179,7 @@ These are already wired in `docker-compose.yml`, but this is how they are used:
 
 **I can't join a room**
 - Make sure the host is already running the lobby and the room code is correct.
+- If you are using the tunnel, make sure everyone uses the **same Cloudflare URL**.
 
 **Playwright can't fetch fusions**
 - Use the manual fallback in the Mastermind screen.

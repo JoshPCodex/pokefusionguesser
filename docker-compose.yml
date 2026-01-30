@@ -10,26 +10,42 @@ services:
     environment:
       - PORT=3000
     command: npm run dev
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   client:
     build:
       context: ./client
-    ports:
-      - "5173:5173"
     volumes:
       - ./client:/app
       - /app/node_modules
-    environment:
-      - VITE_SERVER_URL=http://localhost:3000
     command: npm run dev -- --host 0.0.0.0 --port 5173
     depends_on:
       - server
 
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    container_name: pokefusionguesser-tunnel
-    command: tunnel --url http://client:5173
+  proxy:
+    image: nginx:alpine
+    ports:
+      - "5173:80"
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - client
-    restart: unless-stopped
+      server:
+        condition: service_healthy
+      client:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://proxy:80
+    depends_on:
+      proxy:
+        condition: service_healthy
