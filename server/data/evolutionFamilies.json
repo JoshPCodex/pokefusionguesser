@@ -1,0 +1,23 @@
+{
+  "bulbasaur": ["bulbasaur", "ivysaur", "venusaur"],
+  "ivysaur": ["bulbasaur", "ivysaur", "venusaur"],
+  "venusaur": ["bulbasaur", "ivysaur", "venusaur"],
+  "charmander": ["charmander", "charmeleon", "charizard"],
+  "charmeleon": ["charmander", "charmeleon", "charizard"],
+  "charizard": ["charmander", "charmeleon", "charizard"],
+  "squirtle": ["squirtle", "wartortle", "blastoise"],
+  "wartortle": ["squirtle", "wartortle", "blastoise"],
+  "blastoise": ["squirtle", "wartortle", "blastoise"],
+  "pikachu": ["pichu", "pikachu", "raichu"],
+  "pichu": ["pichu", "pikachu", "raichu"],
+  "raichu": ["pichu", "pikachu", "raichu"],
+  "eevee": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "vaporeon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "jolteon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "flareon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "espeon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "umbreon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "leafeon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "glaceon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"],
+  "sylveon": ["eevee", "vaporeon", "jolteon", "flareon", "espeon", "umbreon", "leafeon", "glaceon", "sylveon"]
+}
