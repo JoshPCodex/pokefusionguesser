@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 
-const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3000';
 
 const pokemonNames = [
   'Bulbasaur',
@@ -183,7 +182,7 @@ const DrawingBoard = ({
 };
 
 const App = () => {
-  const [socket] = useState(() => io(SERVER_URL));
+  const [socket] = useState(() => io({ path: '/socket.io' }));
   const [name, setName] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [room, setRoom] = useState(null);
