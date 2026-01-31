@@ -232,6 +232,27 @@ const fetchRandomFusionPair = async (maxAttempts = 10) => {
   throw new Error('Unable to find available fusion sprites.');
 };
 
+const normalizeFusionEntry = (fusion) => {
+  if (!fusion) {
+    return fusion;
+  }
+  const headId = fusion.headId ?? fusion.x;
+  const bodyId = fusion.bodyId ?? fusion.y;
+  if (!headId || !bodyId) {
+    return fusion;
+  }
+  const headName = pokedex[String(headId)] || `#${headId}`;
+  const bodyName = pokedex[String(bodyId)] || `#${bodyId}`;
+  return {
+    ...fusion,
+    headId,
+    bodyId,
+    head: headName,
+    body: bodyName,
+    label: `${headName} + ${bodyName}`
+  };
+};
+
 io.on('connection', (socket) => {
   socket.on('createRoom', ({ name }) => {
     const code = createRoomCode();
@@ -427,7 +448,7 @@ io.on('connection', (socket) => {
       socket.emit('errorMessage', 'Only the Mastermind can submit fusions.');
       return;
     }
-    room.mastermindData.fusions = fusions;
+    room.mastermindData.fusions = fusions.map((fusion) => normalizeFusionEntry(fusion));
     room.mastermindData.selectedFusion = null;
     room.mastermindData.crimeDescription = '';
     const pairLabel = fusions.map((fusion) => fusion.label).join(' | ');
@@ -445,7 +466,7 @@ io.on('connection', (socket) => {
       socket.emit('errorMessage', 'Only the Mastermind can select a fusion.');
       return;
     }
-    const selectedFusion = room.mastermindData.fusions[fusionIndex];
+    const selectedFusion = normalizeFusionEntry(room.mastermindData.fusions[fusionIndex]);
     room.mastermindData.selectedFusion = selectedFusion;
     room.mastermindData.crimeDescription = crimeDescription;
     console.info(`[room ${code}] fusion selected: ${selectedFusion?.label || 'unknown'}`);

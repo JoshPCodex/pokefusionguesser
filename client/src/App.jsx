@@ -216,6 +216,22 @@ const App = () => {
   const chatPausedForMe = room?.chatPausedForGuesser && myRole === 'guesser';
   const displayRole = isSpectator ? 'spectator' : myRole;
   const revealFusion = room?.reveal?.correct;
+  const pokedexMap = useMemo(
+    () => pokedex.reduce((acc, entry) => ({ ...acc, [entry.id]: entry.name }), {}),
+    [pokedex]
+  );
+
+  const getFusionLabel = (fusion) => {
+    if (!fusion) {
+      return 'Unknown fusion';
+    }
+    if (fusion.headId && fusion.bodyId) {
+      const headName = pokedexMap[fusion.headId] || `#${fusion.headId}`;
+      const bodyName = pokedexMap[fusion.bodyId] || `#${fusion.bodyId}`;
+      return `${headName} + ${bodyName}`;
+    }
+    return fusion.label || 'Unknown fusion';
+  };
 
   useEffect(() => {
     const pathCode = window.location.pathname.replace('/', '').trim();
@@ -543,7 +559,15 @@ const App = () => {
         <div className="card">
           <label>
             Your name
-            <input value={name} onChange={(event) => setName(event.target.value)} />
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              name="lobby_name"
+            />
           </label>
           <div className="button-row">
             <button type="button" onClick={createRoom}>
@@ -689,7 +713,7 @@ const App = () => {
                   onClick={() => selectFusion(index)}
                 >
                   <img src={fusion.imageUrl} alt={fusion.label || 'Fusion'} />
-                  <p className="fusion-label">{fusion.label || 'Unknown fusion'}</p>
+                  <p className="fusion-label">{getFusionLabel(fusion)}</p>
                   <a
                     href={`https://infinite-fusion.net/?headId=${fusion.headId}&bodyId=${fusion.bodyId}`}
                     target="_blank"
@@ -796,8 +820,8 @@ const App = () => {
                     value={guessA}
                     onChange={(event) => setGuessA(event.target.value)}
                     placeholder="Start typing a Pokémon name"
-                    name="pokemon_guess_a"
-                    autoComplete="new-password"
+                    name="pokemon-a"
+                    autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
@@ -823,8 +847,8 @@ const App = () => {
                     value={guessB}
                     onChange={(event) => setGuessB(event.target.value)}
                     placeholder="Start typing a Pokémon name"
-                    name="pokemon_guess_b"
-                    autoComplete="new-password"
+                    name="pokemon-b"
+                    autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
@@ -864,7 +888,7 @@ const App = () => {
               {room.reveal?.correct && (
                 <img src={room.reveal.correct.imageUrl} alt="Final fusion" />
               )}
-              <p className="fusion-label">{room.reveal?.correct?.label || 'Unknown fusion'}</p>
+              <p className="fusion-label">{getFusionLabel(revealFusion)}</p>
               {revealFusion?.headId && revealFusion?.bodyId && (
                 <a
                   href={`https://infinite-fusion.net/?headId=${revealFusion.headId}&bodyId=${revealFusion.bodyId}`}
