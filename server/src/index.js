@@ -428,6 +428,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.mastermindData.fusions = fusions;
+    room.mastermindData.selectedFusion = null;
+    room.mastermindData.crimeDescription = '';
     const pairLabel = fusions.map((fusion) => fusion.label).join(' | ');
     console.info(`[room ${code}] fusion pair submitted: ${pairLabel}`);
     broadcastRoom(room);
@@ -701,6 +703,14 @@ app.get('/api/random-fusion-pair', async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: 'Unable to generate fusion sprites. Please try again.' });
   }
+});
+
+app.get('/api/pokedex', (req, res) => {
+  const entries = Object.entries(pokedex).map(([id, name]) => ({
+    id: Number(id),
+    name
+  }));
+  res.json(entries);
 });
 
 server.listen(PORT, () => {

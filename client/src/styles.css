@@ -266,6 +266,23 @@ canvas {
   max-width: 360px;
 }
 
+.suggestions {
+  display: grid;
+  gap: 6px;
+  margin-top: -6px;
+}
+
+.suggestions button {
+  text-align: left;
+  background: #f1f2ff;
+  color: #3f4de2;
+  padding: 6px 10px;
+}
+
+.suggestions button:hover {
+  background: #e1e4ff;
+}
+
 .full {
   display: block;
   margin-top: 16px;

@@ -2,30 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 
 
-const pokemonNames = [
-  'Bulbasaur',
-  'Ivysaur',
-  'Venusaur',
-  'Charmander',
-  'Charmeleon',
-  'Charizard',
-  'Squirtle',
-  'Wartortle',
-  'Blastoise',
-  'Pichu',
-  'Pikachu',
-  'Raichu',
-  'Eevee',
-  'Vaporeon',
-  'Jolteon',
-  'Flareon',
-  'Espeon',
-  'Umbreon',
-  'Leafeon',
-  'Glaceon',
-  'Sylveon'
-];
-
 const RoleBadge = ({ role }) => {
   const labels = {
     mastermind: 'Criminal Mastermind',
@@ -218,12 +194,24 @@ const App = () => {
   const [strokes, setStrokes] = useState([]);
   const [guessA, setGuessA] = useState('');
   const [guessB, setGuessB] = useState('');
+  const [pokedex, setPokedex] = useState([]);
+  const [guessSuggestionsA, setGuessSuggestionsA] = useState([]);
+  const [guessSuggestionsB, setGuessSuggestionsB] = useState([]);
+  const suggestionsTimer = useRef(null);
 
   const myRole = useMemo(() => room?.roleMap?.[playerId], [room, playerId]);
   const isHost = room?.hostId === playerId;
   const isSpectator = Boolean(spectatorId) && !playerId;
   const chatPausedForMe = room?.chatPausedForGuesser && myRole === 'guesser';
   const displayRole = isSpectator ? 'spectator' : myRole;
+  const revealFusion = room?.reveal?.correct;
+
+  useEffect(() => {
+    const pathCode = window.location.pathname.replace('/', '').trim();
+    if (/^[A-Za-z0-9]{4,8}$/.test(pathCode)) {
+      setRoomCode(pathCode.toUpperCase());
+    }
+  }, []);
 
   useEffect(() => {
     socket.on('roomUpdate', (data) => {
@@ -307,6 +295,28 @@ const App = () => {
       socket.off('chatCatchUp');
     };
   }, [socket, name, myRole]);
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadPokedex = async () => {
+      try {
+        const response = await fetch('/api/pokedex');
+        if (!response.ok) {
+          return;
+        }
+        const data = await response.json();
+        if (isMounted) {
+          setPokedex(data);
+        }
+      } catch (error) {
+        // Ignore pokedex load errors; autocomplete will stay empty.
+      }
+    };
+    loadPokedex();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const createRoom = () => {
     if (!name.trim()) {
@@ -462,6 +472,33 @@ const App = () => {
     }
     socket.emit('submitGuess', { code: room.code, guessA, guessB });
   };
+
+  const updateSuggestions = (value, setSuggestions) => {
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) {
+      setSuggestions([]);
+      return;
+    }
+    const matches = pokedex
+      .filter((entry) => entry.name.toLowerCase().includes(trimmed))
+      .slice(0, 8);
+    setSuggestions(matches);
+  };
+
+  useEffect(() => {
+    if (suggestionsTimer.current) {
+      clearTimeout(suggestionsTimer.current);
+    }
+    suggestionsTimer.current = setTimeout(() => {
+      updateSuggestions(guessA, setGuessSuggestionsA);
+      updateSuggestions(guessB, setGuessSuggestionsB);
+    }, 150);
+    return () => {
+      if (suggestionsTimer.current) {
+        clearTimeout(suggestionsTimer.current);
+      }
+    };
+  }, [guessA, guessB, pokedex]);
 
   const sendChat = () => {
     if (!room?.code || !chatInput.trim() || chatPausedForMe) {
@@ -743,24 +780,45 @@ const App = () => {
                 <label>
                   Guess Pokémon A
                   <input
-                    list="pokemon-list"
                     value={guessA}
                     onChange={(event) => setGuessA(event.target.value)}
+                    placeholder="Start typing a Pokémon name"
                   />
                 </label>
+                {guessSuggestionsA.length > 0 && (
+                  <div className="suggestions">
+                    {guessSuggestionsA.map((entry) => (
+                      <button
+                        key={`guessA-${entry.id}`}
+                        type="button"
+                        onClick={() => setGuessA(entry.name)}
+                      >
+                        {entry.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <label>
                   Guess Pokémon B
                   <input
-                    list="pokemon-list"
                     value={guessB}
                     onChange={(event) => setGuessB(event.target.value)}
+                    placeholder="Start typing a Pokémon name"
                   />
                 </label>
-                <datalist id="pokemon-list">
-                  {pokemonNames.map((nameOption) => (
-                    <option key={nameOption} value={nameOption} />
-                  ))}
-                </datalist>
+                {guessSuggestionsB.length > 0 && (
+                  <div className="suggestions">
+                    {guessSuggestionsB.map((entry) => (
+                      <button
+                        key={`guessB-${entry.id}`}
+                        type="button"
+                        onClick={() => setGuessB(entry.name)}
+                      >
+                        {entry.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button type="button" onClick={submitGuess}>
                   Lock In Guess
                 </button>
@@ -782,6 +840,16 @@ const App = () => {
                 <img src={room.reveal.correct.imageUrl} alt="Final fusion" />
               )}
               <p>{room.reveal?.correct?.label || 'Unknown fusion'}</p>
+              {revealFusion?.headId && revealFusion?.bodyId && (
+                <a
+                  href={`https://infinite-fusion.net/?headId=${revealFusion.headId}&bodyId=${revealFusion.bodyId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="fusion-link"
+                >
+                  View fusion stats ↗
+                </a>
+              )}
             </div>
             <div>
               <h3>Sketch Snapshot</h3>
