@@ -24,6 +24,7 @@ const DrawingBoard = ({
   onSnapshot
 }) => {
   const canvasRef = useRef(null);
+  const resizeObserverRef = useRef(null);
   const [drawing, setDrawing] = useState(false);
   const [tool, setTool] = useState('pen');
   const [color, setColor] = useState('#ff4d4d');
@@ -35,12 +36,18 @@ const DrawingBoard = ({
     if (!canvas) {
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = rect.width * ratio;
-    canvas.height = rect.height * ratio;
-    const context = canvas.getContext('2d');
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const updateCanvasSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+    };
+    updateCanvasSize();
+    resizeObserverRef.current = new ResizeObserver(updateCanvasSize);
+    resizeObserverRef.current.observe(canvas);
+    return () => {
+      resizeObserverRef.current?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -80,6 +87,7 @@ const DrawingBoard = ({
     if (!canDraw || locked) {
       return;
     }
+    event.preventDefault();
     const point = getPoint(event);
     const stroke = {
       tool,
@@ -96,6 +104,7 @@ const DrawingBoard = ({
     if (!drawing || !currentStroke) {
       return;
     }
+    event.preventDefault();
     const point = getPoint(event);
     setCurrentStroke((prev) => ({
       ...prev,
@@ -103,10 +112,11 @@ const DrawingBoard = ({
     }));
   };
 
-  const endDrawing = () => {
+  const endDrawing = (event) => {
     if (!drawing || !currentStroke) {
       return;
     }
+    event?.preventDefault();
     onStroke(currentStroke);
     setDrawing(false);
     setCurrentStroke(null);
@@ -165,6 +175,7 @@ const DrawingBoard = ({
         onPointerDown={startDrawing}
         onPointerMove={draw}
         onPointerUp={endDrawing}
+        onPointerCancel={endDrawing}
         onPointerLeave={endDrawing}
       />
     </div>
@@ -678,7 +689,7 @@ const App = () => {
                   onClick={() => selectFusion(index)}
                 >
                   <img src={fusion.imageUrl} alt={fusion.label || 'Fusion'} />
-                  <p>{fusion.label || 'Unknown fusion'}</p>
+                  <p className="fusion-label">{fusion.label || 'Unknown fusion'}</p>
                   <a
                     href={`https://infinite-fusion.net/?headId=${fusion.headId}&bodyId=${fusion.bodyId}`}
                     target="_blank"
@@ -839,7 +850,7 @@ const App = () => {
               {room.reveal?.correct && (
                 <img src={room.reveal.correct.imageUrl} alt="Final fusion" />
               )}
-              <p>{room.reveal?.correct?.label || 'Unknown fusion'}</p>
+              <p className="fusion-label">{room.reveal?.correct?.label || 'Unknown fusion'}</p>
               {revealFusion?.headId && revealFusion?.bodyId && (
                 <a
                   href={`https://infinite-fusion.net/?headId=${revealFusion.headId}&bodyId=${revealFusion.bodyId}`}
@@ -854,7 +865,9 @@ const App = () => {
             <div>
               <h3>Sketch Snapshot</h3>
               {room.drawing?.snapshot ? (
-                <img src={room.drawing.snapshot} alt="Sketch snapshot" />
+                <div className="snapshot-frame">
+                  <img src={room.drawing.snapshot} alt="Sketch snapshot" />
+                </div>
               ) : (
                 <p>No snapshot captured.</p>
               )}
