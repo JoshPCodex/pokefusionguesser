@@ -783,7 +783,9 @@ const App = () => {
           {myRole === 'guesser' ? (
             <>
               {room.drawing?.snapshot ? (
-                <img src={room.drawing.snapshot} alt="Sketch" />
+                <div className="sketch-snapshot">
+                  <img src={room.drawing.snapshot} alt="Sketch" />
+                </div>
               ) : (
                 <p>Loading sketch...</p>
               )}
@@ -794,6 +796,12 @@ const App = () => {
                     value={guessA}
                     onChange={(event) => setGuessA(event.target.value)}
                     placeholder="Start typing a Pokémon name"
+                    name="pokemon_guess_a"
+                    autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    inputMode="text"
                   />
                 </label>
                 {guessSuggestionsA.length > 0 && (
@@ -815,6 +823,12 @@ const App = () => {
                     value={guessB}
                     onChange={(event) => setGuessB(event.target.value)}
                     placeholder="Start typing a Pokémon name"
+                    name="pokemon_guess_b"
+                    autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    inputMode="text"
                   />
                 </label>
                 {guessSuggestionsB.length > 0 && (

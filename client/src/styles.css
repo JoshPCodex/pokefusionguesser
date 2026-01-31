@@ -289,6 +289,25 @@ canvas {
   max-width: 360px;
 }
 
+.sketch-snapshot {
+  width: 100%;
+  max-width: 640px;
+  height: clamp(220px, 45vw, 360px);
+  border-radius: 12px;
+  border: 1px solid #d7d7e0;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.sketch-snapshot img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
 .suggestions {
   display: grid;
   gap: 6px;
