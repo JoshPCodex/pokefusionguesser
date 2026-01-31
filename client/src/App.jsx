@@ -383,13 +383,17 @@ const App = () => {
           imageUrl: data.urlXY,
           label: `${data.nameX} + ${data.nameY}`,
           head: data.nameX,
-          body: data.nameY
+          body: data.nameY,
+          headId: data.x,
+          bodyId: data.y
         },
         {
           imageUrl: data.urlYX,
           label: `${data.nameY} + ${data.nameX}`,
           head: data.nameY,
-          body: data.nameX
+          body: data.nameX,
+          headId: data.y,
+          bodyId: data.x
         }
       ];
       setFusions(generated);
@@ -638,6 +642,14 @@ const App = () => {
                 >
                   <img src={fusion.imageUrl} alt={fusion.label || 'Fusion'} />
                   <p>{fusion.label || 'Unknown fusion'}</p>
+                  <a
+                    href={`https://infinite-fusion.net/?headId=${fusion.headId}&bodyId=${fusion.bodyId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="fusion-link"
+                  >
+                    View fusion stats ↗
+                  </a>
                 </button>
               ))}
             </div>
