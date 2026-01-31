@@ -211,6 +211,8 @@ const App = () => {
   const [chatNotice, setChatNotice] = useState('');
   const [fusions, setFusions] = useState([]);
   const [fusionError, setFusionError] = useState('');
+  const [fusionLoading, setFusionLoading] = useState(false);
+  const fusionRequestRef = useRef(0);
   const [crimeDescription, setCrimeDescription] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [strokes, setStrokes] = useState([]);
@@ -361,12 +363,21 @@ const App = () => {
     if (!room?.code) {
       return;
     }
+    if (fusionLoading) {
+      return;
+    }
+    const requestId = fusionRequestRef.current + 1;
+    fusionRequestRef.current = requestId;
+    setFusionLoading(true);
     try {
       const response = await fetch('/api/random-fusion-pair');
       if (!response.ok) {
         throw new Error('Unable to fetch fusion sprites.');
       }
       const data = await response.json();
+      if (requestId !== fusionRequestRef.current) {
+        return;
+      }
       const generated = [
         {
           imageUrl: data.urlXY,
@@ -382,10 +393,13 @@ const App = () => {
         }
       ];
       setFusions(generated);
+      console.info('Fusion pair loaded', { requestId, x: data.x, y: data.y });
       socket.emit('submitFusionPair', { code: room.code, fusions: generated });
       setFusionError('');
     } catch (error) {
       setFusionError('Sprite not available yet. Please try again.');
+    } finally {
+      setFusionLoading(false);
     }
   };
 
@@ -608,8 +622,8 @@ const App = () => {
           <h2>Mastermind Setup</h2>
           <p>Fetch two random fusion options.</p>
           <div className="button-row">
-            <button type="button" onClick={fetchFusions}>
-              Fetch Random Fusions
+            <button type="button" onClick={fetchFusions} disabled={fusionLoading}>
+              {fusionLoading ? 'Loading Fusions...' : 'Fetch Random Fusions'}
             </button>
           </div>
           {fusionError && <p className="error">{fusionError}</p>}

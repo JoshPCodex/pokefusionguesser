@@ -428,6 +428,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.mastermindData.fusions = fusions;
+    const pairLabel = fusions.map((fusion) => fusion.label).join(' | ');
+    console.info(`[room ${code}] fusion pair submitted: ${pairLabel}`);
     broadcastRoom(room);
   });
 
@@ -444,6 +446,7 @@ io.on('connection', (socket) => {
     const selectedFusion = room.mastermindData.fusions[fusionIndex];
     room.mastermindData.selectedFusion = selectedFusion;
     room.mastermindData.crimeDescription = crimeDescription;
+    console.info(`[room ${code}] fusion selected: ${selectedFusion?.label || 'unknown'}`);
     broadcastRoom(room);
   });
 

@@ -9,7 +9,7 @@ services:
       - PORT=3000
     command: npm run dev
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -36,11 +36,10 @@ services:
       client:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://server:3000/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 10s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
+      timeout: 5s
+      retries: 5
 
   cloudflared:
     image: cloudflare/cloudflared:latest
